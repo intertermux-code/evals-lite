@@ -118,6 +118,13 @@ class TestRunCLIFlags(Sandbox):
                    "--db", self.db])
         self.assertEqual(rc, 1)
 
+    def test_concurrency_below_one_is_refused(self):
+        for val in ("0", "-1"):
+            with self.subTest(concurrency=val):
+                rc = main(["run", "smoke", "--dry-run", "--concurrency", val,
+                           "--db", self.db])
+                self.assertEqual(rc, 1)
+
     def test_concurrency_of_one_is_accepted(self):
         rc = main(["run", "smoke", "--dry-run", "--concurrency", "1",
                    "--db", self.db])

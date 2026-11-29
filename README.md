@@ -73,7 +73,7 @@ rather not export) go through a local gateway, addressed with `--base-url`.
 key or network access; pass/fail counts on `--dry-run` are illustrative, not
 real scores.
 
-Cases run one after another. `--concurrency` is refused above 1.
+Cases run one after another. `--concurrency` is accepted only at `1`; any other value is refused.
 
 ## Interrupted runs
 
