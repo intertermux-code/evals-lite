@@ -7,7 +7,7 @@ import time
 from evals import __version__
 from evals.scorers import run_scorer, resolve as resolve_scorer, names as scorer_names
 from evals.provider import Provider, MockProvider, ProviderError
-from evals.ledger import Ledger, cost_for
+from evals.ledger import Ledger, cost_for, LedgerError
 from evals.presets import resolve as resolve_provider
 from evals.report import render_markdown
 from evals.yamlparse import parse
@@ -400,7 +400,11 @@ def main(argv=None):
     sp.add_argument("--out", default=None, help="write to a file instead of stdout")
     sp.set_defaults(func=cmd_report)
     args = p.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except LedgerError as e:
+        print(e, file=sys.stderr)
+        return 1
 
 if __name__ == "__main__":
     sys.exit(main())

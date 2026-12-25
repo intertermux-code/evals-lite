@@ -45,15 +45,26 @@ CREATE TABLE IF NOT EXISTS results (
 );
 """
 
+class LedgerError(Exception):
+    """The ledger database could not be opened or initialized; reported
+    cleanly by the CLI instead of leaking a raw sqlite traceback."""
+
+
 class Ledger:
     def __init__(self, path):
         self.path = path
+        self.conn = None
         d = os.path.dirname(path)
         if d:
             os.makedirs(d, exist_ok=True)
-        self.conn = sqlite3.connect(path)
-        self.conn.executescript(SCHEMA)
-        self.conn.commit()
+        try:
+            self.conn = sqlite3.connect(path)
+            self.conn.executescript(SCHEMA)
+            self.conn.commit()
+        except sqlite3.Error as e:
+            if self.conn is not None:
+                self.conn.close()
+            raise LedgerError("cannot open database '%s': %s" % (path, e)) from None
 
     def close(self):
         self.conn.close()

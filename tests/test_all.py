@@ -3,7 +3,7 @@ from unittest import mock
 from evals.scorers import exact, contains, fuzzy, run_scorer
 from evals.scorers import resolve as resolve_scorer, names as scorer_names
 from evals.yamlparse import parse
-from evals.ledger import Ledger, cost_for
+from evals.ledger import Ledger, cost_for, LedgerError
 from evals import cli as evals_cli
 from evals import __version__
 from evals.cli import main, run_one, load_evals, ConfigError
@@ -106,6 +106,45 @@ class TestLedger(unittest.TestCase):
         L.add_result(r2, "c1", "out", True, {"exact": True}, 5.0, 10, 5, 0.0)
         self.assertEqual(L.result_counts(), {r1: 2, r2: 1})
         L.close()
+
+    def test_corrupt_db_raises_ledger_error(self):
+        d = tempfile.mkdtemp()
+        db = os.path.join(d, "corrupt.db")
+        with open(db, "w") as f:
+            f.write("this is not a sqlite database")
+        with self.assertRaises(LedgerError):
+            Ledger(db)
+
+    def test_empty_db_still_initializes(self):
+        d = tempfile.mkdtemp()
+        db = os.path.join(d, "empty.db")
+        with open(db, "w") as f:
+            pass
+        L = Ledger(db)
+        self.assertIsNotNone(L.conn)
+        L.close()
+
+class TestCorruptDbCLI(Sandbox):
+    def test_corrupt_db_fails_cleanly_on_list(self):
+        corrupt = os.path.join(self.directory, "corrupt.db")
+        with open(corrupt, "w") as f:
+            f.write("this is not a sqlite database")
+        before = open(corrupt, "rb").read()
+        rc, out, err = invoke(["list", "--db", corrupt])
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertIn("cannot open database", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(open(corrupt, "rb").read(), before)
+
+    def test_corrupt_db_fails_cleanly_on_run(self):
+        corrupt = os.path.join(self.directory, "corrupt.db")
+        with open(corrupt, "w") as f:
+            f.write("not a database")
+        rc, out, err = invoke(["run", "r1", "--dry-run", "--db", corrupt])
+        self.assertEqual(rc, 1)
+        self.assertIn("cannot open database", err)
+        self.assertNotIn("Traceback", err)
 
 class TestCost(unittest.TestCase):
     def test_math(self):
