@@ -350,6 +350,13 @@ def cmd_diff(args):
         return 1
     return 0
 
+def discard_broken_pipe():
+    # Point stdout at /dev/null so interpreter shutdown cannot retry the
+    # failed flush and print its own error after we chose exit code 141.
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, sys.stdout.fileno())
+    os.close(devnull)
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="evals")
     p.add_argument("--version", action="version", version=__version__)
@@ -399,9 +406,21 @@ def main(argv=None):
     sp.add_argument("--format", choices=("markdown", "json"), default="markdown")
     sp.add_argument("--out", default=None, help="write to a file instead of stdout")
     sp.set_defaults(func=cmd_report)
-    args = p.parse_args(argv)
     try:
-        return args.func(args)
+        try:
+            args = p.parse_args(argv)
+        except SystemExit:
+            # --help and --version exit from inside parse_args; flush here so
+            # a closed pipe is reported while we can still return 141.
+            sys.stdout.flush()
+            raise
+        try:
+            return args.func(args)
+        finally:
+            sys.stdout.flush()
+    except BrokenPipeError:
+        discard_broken_pipe()
+        return 141
     except LedgerError as e:
         print(e, file=sys.stderr)
         return 1

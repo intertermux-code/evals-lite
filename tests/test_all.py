@@ -1100,5 +1100,39 @@ class TestProviderHttpRobustness(unittest.TestCase):
             srv.server_close()
 
 
+class TestBrokenPipe(unittest.TestCase):
+    """stdout into a pipe whose read end is already closed."""
+
+    def _run_into_closed_pipe(self, argv, cwd=None):
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        try:
+            proc = subprocess.run(argv, stdout=write_end, stderr=subprocess.PIPE, cwd=cwd)
+        finally:
+            os.close(write_end)
+        return proc.returncode, proc.stderr.decode()
+
+    def _assert_clean_sigpipe(self, argv, cwd=None):
+        rc, err = self._run_into_closed_pipe(argv, cwd=cwd)
+        self.assertEqual(rc, 141)
+        self.assertNotIn("Traceback", err)
+        self.assertNotIn("Exception ignored", err)
+
+    def test_help_into_closed_pipe(self):
+        self._assert_clean_sigpipe([sys.executable, "-m", "evals", "--help"])
+
+    def test_version_into_closed_pipe(self):
+        self._assert_clean_sigpipe([sys.executable, "-m", "evals", "--version"])
+
+    def test_list_output_into_closed_pipe(self):
+        directory = tempfile.mkdtemp()
+        self._assert_clean_sigpipe(
+            [sys.executable, "-m", "evals", "list", "--db", ".evals/evals.db"], cwd=directory)
+
+    def test_console_script_wrapper_exits_141(self):
+        wrapper = "import sys; from evals.cli import main; sys.exit(main())"
+        self._assert_clean_sigpipe([sys.executable, "-c", wrapper, "--version"])
+
+
 if __name__ == "__main__":
     unittest.main()
