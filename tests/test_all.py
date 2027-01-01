@@ -1,4 +1,4 @@
-import os, re, tempfile, unittest, subprocess, sys, io, json, contextlib, threading
+import http.server, os, re, tempfile, unittest, subprocess, sys, io, json, contextlib, threading
 from unittest import mock
 from evals.scorers import exact, contains, fuzzy, run_scorer
 from evals.scorers import resolve as resolve_scorer, names as scorer_names
@@ -8,7 +8,7 @@ from evals import cli as evals_cli
 from evals import __version__
 from evals.cli import main, run_one, load_evals, ConfigError
 from evals.presets import resolve, names
-from evals.provider import MockProvider, Provider
+from evals.provider import MockProvider, Provider, ProviderError
 from evals.report import render_markdown
 
 def invoke(argv):
@@ -1042,6 +1042,62 @@ class TestLoadEvals(unittest.TestCase):
         data = load_evals(path)
         self.assertEqual([c["id"] for c in data["cases"]], ["one", "two", "three", "four"])
         self.assertEqual([c["scorer"] for c in data["cases"]], ["contains"] * 4)
+
+
+class TestProviderHttpRobustness(unittest.TestCase):
+    def _serve(self, status, body, content_type="application/json"):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        return srv, srv.server_address[1]
+
+    def test_non_json_200_raises_provider_error(self):
+        srv, port = self._serve(200, b"<html>bad gateway</html>", "text/html")
+        try:
+            p = Provider("openai", f"http://127.0.0.1:{port}/v1", "gpt-4o", api_key="k")
+            with self.assertRaises(ProviderError):
+                p.chat("hi")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_missing_choices_raises_provider_error(self):
+        srv, port = self._serve(200, b'{"error": "rate limit"}')
+        try:
+            p = Provider("openai", f"http://127.0.0.1:{port}/v1", "gpt-4o", api_key="k")
+            with self.assertRaises(ProviderError):
+                p.chat("hi")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_valid_json_response_still_works(self):
+        payload = json.dumps({
+            "choices": [{"message": {"content": "pong"}}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+        }).encode("utf-8")
+        srv, port = self._serve(200, payload)
+        try:
+            p = Provider("openai", f"http://127.0.0.1:{port}/v1", "gpt-4o", api_key="k")
+            res = p.chat("ping")
+            self.assertEqual(res["output"], "pong")
+            self.assertEqual(res["prompt_tokens"], 3)
+            self.assertEqual(res["completion_tokens"], 2)
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
-import os
+import http.client
 import json
-import urllib.request
+import os
 import urllib.error
+import urllib.request
 
 
 class ProviderError(Exception):
@@ -28,14 +29,25 @@ class Provider:
             req.add_header("Authorization", "Bearer " + self.api_key)
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
-                raw = resp.read().decode()
+                raw = resp.read().decode("utf-8")
         except urllib.error.HTTPError as e:
             raise ProviderError("%s request failed: HTTP %s %s" % (self.name, e.code, e.reason))
         except urllib.error.URLError as e:
             raise ProviderError("%s request failed: %s" % (self.name, e))
-        obj = json.loads(raw)
-        choice = obj["choices"][0]["message"]["content"]
-        usage = obj.get("usage", {}) or {}
+        except (http.client.HTTPException, OSError, UnicodeDecodeError) as e:
+            raise ProviderError("%s request failed: %s" % (self.name, e))
+        try:
+            obj = json.loads(raw)
+        except ValueError as e:
+            raise ProviderError("%s returned invalid JSON: %s" % (self.name, e))
+        try:
+            choice = obj["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise ProviderError("%s returned unexpected response shape" % self.name)
+        if not isinstance(choice, str):
+            raise ProviderError("%s returned unexpected response shape" % self.name)
+        raw_usage = obj.get("usage")
+        usage = raw_usage if isinstance(raw_usage, dict) else {}
         return {
             "output": choice,
             "prompt_tokens": usage.get("prompt_tokens", 0),
